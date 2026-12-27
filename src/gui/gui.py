@@ -64,7 +64,7 @@ code_view = tk.Text(code_box, wrap="none", font=("Consolas", 10),
 scroll = ttk.Scrollbar(code_box, command=code_view.yview)
 x_scroll = ttk.Scrollbar(code_box, orient="horizontal", command=code_view.xview)
 code_view.config(yscrollcommand=scroll.set, xscrollcommand=x_scroll.set)
-x_scroll.pack(side="bottom", fill="x")   # sideways, for long lines
+x_scroll.pack(side="bottom", fill="x")
 scroll.pack(side="right", fill="y")
 code_view.pack(side="left", fill="both", expand=True)
 panes.add(code_box, weight=4)

@@ -12,13 +12,11 @@ VINEFLOWER = next((ROOT / "tools").glob("vineflower*.jar"))
 
 
 def start_java():
-    """Start Java with ASM. It can only start once per program."""
     if not jpype.isJVMStarted():
         jpype.startJVM(classpath=ASM_JARS)
 
 
 def short_type(asm_type):
-    """java.lang.String -> String, int stays int."""
     return str(asm_type.getClassName()).split(".")[-1].split("$")[-1]
 
 
@@ -79,7 +77,6 @@ def read_jar(jar_path):
 
 
 def decompile(jar_path, out_dir):
-    """Run Vineflower so you can read the code."""
     out_dir.mkdir(exist_ok=True)
     subprocess.run(
         ["java", "-jar", str(VINEFLOWER), "-log=WARN", str(jar_path), str(out_dir)],
