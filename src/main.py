@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import zipfile
@@ -6,19 +7,10 @@ from pathlib import Path
 import jpype
 import jpype.imports
 
-ROOT = Path(__file__).parent.parent
-ASM_JARS = [str(p) for p in (ROOT / "lib").glob("*.jar")]
+from src.version import detect_version
+from src.utils import ROOT, class_kind, short_type, start_java, visibility
+
 VINEFLOWER = next((ROOT / "tools").glob("vineflower*.jar"))
-
-
-def start_java():
-    if not jpype.isJVMStarted():
-        jpype.startJVM(classpath=ASM_JARS)
-
-
-def short_type(asm_type):
-    return str(asm_type.getClassName()).split(".")[-1].split("$")[-1]
-
 
 def read_jar(jar_path):
     from org.objectweb.asm import ClassReader, Opcodes, Type
@@ -33,6 +25,11 @@ def read_jar(jar_path):
                 continue
             if not name.endswith(".class"):
                 files.append(name)
+            #  if name.endswith(".json"):
+            #       if name == "fabric.mod.json":
+            #           content = jar.read("fabric.mod.json")
+            #           file = json.loads(content)
+            #           detect_version(file)
                 continue
 
             node = ClassNode()
@@ -47,6 +44,8 @@ def read_jar(jar_path):
                     "name": str(field.name),
                     "type": short_type(Type.getType(field.desc)),
                     "static": bool(field.access & Opcodes.ACC_STATIC),
+                    "final": bool(field.access & Opcodes.ACC_FINAL),
+                    "visibility": visibility(field.access),
                 })
 
             methods = []
@@ -64,11 +63,20 @@ def read_jar(jar_path):
                     "desc": str(method.desc),
                     "label": label,
                     "static": bool(method.access & Opcodes.ACC_STATIC),
+                    "final": bool(method.access & Opcodes.ACC_FINAL),
+                    "visibility": visibility(method.access),
                 })
+
+            access = node.access
+            for inner in node.innerClasses:
+                if inner.name == node.name:
+                    access = inner.access
 
             classes.append({
                 "name": str(node.name),
                 "interface": bool(node.access & Opcodes.ACC_INTERFACE),
+                "kind": class_kind(node),
+                "visibility": visibility(access),
                 "fields": fields,
                 "methods": methods,
             })
@@ -93,7 +101,7 @@ def main(name):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usaage: python main.py <input.jar>")
+        sys.exit("usage: python main.py <input.jar>")
     start_java()
     found_classes, _ = read_jar(sys.argv[1])
     for c in found_classes:

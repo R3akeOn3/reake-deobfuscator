@@ -1,15 +1,23 @@
+import json
 import zipfile
 import jpype
 from src.mappings import load_yarn, parse_classes
-import src.main as main
-main.start_java()
+from src.version import detect_version
+
+from src.utils import start_java
+start_java()
 from org.objectweb.asm import ClassReader, ClassWriter
 from org.objectweb.asm.tree import ClassNode, MethodInsnNode, FieldInsnNode
 from java.util import HashMap
 from org.objectweb.asm.commons import ClassRemapper, SimpleRemapper
 
 def copy_jar(input_path, output_path):
-    classes, methods, fields = parse_classes(load_yarn("1.21.11"))
+    with zipfile.ZipFile(input_path) as jar:
+        info = json.loads(jar.read("fabric.mod.json"))
+
+        version = detect_version(info)
+        print("Using mappings for", version)
+        classes, methods, fields = parse_classes(load_yarn(version))
 
     names = HashMap()
     for old, new in classes.items():
@@ -27,6 +35,11 @@ def copy_jar(input_path, output_path):
                     reader = ClassReader(java_data)
                     node = ClassNode()
                     reader.accept(node, 0)
+
+                    for field in node.fields:
+                        old = str(field.name)
+                        if old in fields:
+                            field.name = fields[old]
 
                     for method in node.methods:
                         old = str(method.name)
@@ -47,7 +60,3 @@ def copy_jar(input_path, output_path):
                     data = bytes(writer.toByteArray())
 
                 out.writestr(name, data)
-
-if __name__ == "__main__":
-    copy_jar("featherleap-1.0.0.jar", "copy.jar")
-    print("done")

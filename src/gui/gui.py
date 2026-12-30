@@ -2,12 +2,14 @@ import ctypes
 import tkinter as tk
 import zipfile
 from tkinter import filedialog, messagebox, ttk
-from pygments import lex
-from pygments.lexers import JavaLexer
 
+from src.gui.icons import SCALE, make_icons
 from src.gui.menu import create_menu
-from src.gui.tree import fill_tree
+from src.gui.tabs import Tabs, code_page, image_page
+from src.gui.tree import file_icon, fill_tree
 import src.main as main
+from src.utils import ROOT, start_java
+from src.remap import copy_jar
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -20,32 +22,45 @@ root.title("Reake Deobfuscator")
 root.geometry("1000x600")
 root.minsize(800, 500)
 
+icons = make_icons()
+
 style = ttk.Style()
 style.theme_use("vista") 
-top_bar = ttk.Frame(root, padding=(10, 6))
+top_bar = ttk.Frame(root, padding=(4, 2))
 top_bar.pack(side="top", fill="x")
-def add_tool(text, command):
-    btn = ttk.Button(top_bar, text=text, width=3, command=command)
-    btn.pack(side="left", padx=2)
+
+
+def add_tool(name, command):
+    btn = ttk.Button(top_bar, image=icons[name], command=command,
+                     style="Toolbutton")
+    btn.pack(side="left")
     return btn
 
-add_tool("Open", lambda: print("Open clicked"))
-add_tool("Remap", lambda: print("Remap clicked"))
-add_tool("Strings", lambda: print("Find strings clicked"))
-add_tool("Save", lambda: print("Save clicked"))
+
+def add_divider():
+    ttk.Separator(top_bar, orient="vertical").pack(side="left", fill="y", padx=4)
+
+
+add_tool("open", lambda: select_jar())
+add_tool("save", lambda: print("Save clicked"))
+add_divider()
+add_tool("remap", lambda: remap_jar())
+add_tool("strings", lambda: print("Find strings clicked"))
+add_divider()
+add_tool("back", lambda: go(-1))
+add_tool("forward", lambda: go(1))
 ttk.Separator(root).pack(fill="x")
 
-main_area = ttk.Frame(root, padding=8)
+main_area = ttk.Frame(root, padding=4)
 main_area.pack(fill="both", expand=True)
 
 panes = ttk.PanedWindow(main_area, orient="horizontal")
 panes.pack(fill="both", expand=True)
 
 style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
-style.configure("Treeview", rowheight=22)
+style.configure("Treeview", rowheight=16 * SCALE + 4)
 
 def make_box(parent):
-    """A box with the same thin grey outline for both sides."""
     return tk.Frame(parent, bg="white", highlightthickness=1,
                     highlightbackground="#d0d0d0", highlightcolor="#d0d0d0")
 
@@ -57,60 +72,96 @@ tree_scroll.pack(side="right", fill="y")
 tree.pack(side="left", fill="both", expand=True)
 panes.add(tree_box, weight=1)
 
-code_box = make_box(panes)
-code_view = tk.Text(code_box, wrap="none", font=("Consolas", 10),
-                    borderwidth=0, highlightthickness=0, padx=8, pady=6,
-                    width=1, height=1)
-scroll = ttk.Scrollbar(code_box, command=code_view.yview)
-x_scroll = ttk.Scrollbar(code_box, orient="horizontal", command=code_view.xview)
-code_view.config(yscrollcommand=scroll.set, xscrollcommand=x_scroll.set)
-x_scroll.pack(side="bottom", fill="x")
-scroll.pack(side="right", fill="y")
-code_view.pack(side="left", fill="both", expand=True)
-panes.add(code_box, weight=4)
-code_view.tag_config("Token.Keyword.Declaration", foreground="#0000ff")
-code_view.tag_config("Token.Name.Class", foreground="#267f99")
-code_view.tag_config("Token.Literal.String", foreground="#a31515")
-code_view.tag_config("Token.Comment.Single", foreground="#008000")
-code_view.config(state="disabled")
+tabs = Tabs(panes, lambda key: remember(key))
+panes.add(tabs.book, weight=3)
+
+
+def place_divider(event):
+    if event.width > 600:
+        panes.unbind("<Configure>")
+        root.after_idle(panes.sashpos, 0, 300)
+
+
+panes.bind("<Configure>", place_divider)
+
+history = []
+position = -1
 
 current_jar = None
 decompiled = False
 
 
-def show_text(text):
-    """Replace what the code box shows."""
-    code_view.config(state="normal")
-    code_view.delete("1.0", "end")
-    for kind, piece in lex(text, JavaLexer()):
-        code_view.insert("end", piece, str(kind))
-    code_view.config(state="disabled")
-    code_view.yview_moveto(0)
-
-
-def show_class(class_name):
-    """Show the decompiled .java file for a class like com/example/Foo."""
-    if not decompiled:
-        show_text("// Still decompiling... click the class again when it's done.")
-        return
-
+def open_class(class_name):
     outer_name = class_name.split("$")[0]
-    java_file = main.ROOT / "out" / (outer_name + ".java")
+    java_file = ROOT / "out" / (outer_name + ".java")
 
-    if java_file.exists():
-        show_text(java_file.read_text(encoding="utf-8", errors="replace"))
+    if not decompiled:
+        text = "// Not decompiled yet."
+    elif java_file.exists():
+        text = java_file.read_text(encoding="utf-8", errors="replace")
     else:
-        show_text(f"// No decompiled file found:\n// {java_file}")
+        text = f"// No decompiled file found:\n// {java_file}"
+
+    title = outer_name.split("/")[-1] + ".class"
+    tabs.open(("class", outer_name), title, icons["file_class"],
+              lambda page: code_page(page, text))
+    root.title(f"{title} - Reake Deobfuscator")
 
 
-def show_jar_file(path):
-    """Show a non-class file from the jar, like META-INF/MANIFEST.MF."""
-    with zipfile.ZipFile(current_jar) as jar:
-        data = jar.read(path)
-    if b"\0" in data:
-        show_text(f"// {path} is not a text file ({len(data)} bytes)")
+def open_file(path):
+    title = path.split("/")[-1]
+
+    def fill(page):
+        with zipfile.ZipFile(current_jar) as jar:
+            data = jar.read(path)
+        if path.lower().endswith((".png", ".gif")):
+            try:
+                image_page(page, data)
+                return
+            except tk.TclError:
+                pass
+        if b"\0" in data:
+            code_page(page, f"// {path} is not a text file ({len(data)} bytes)")
+        else:
+            code_page(page, data.decode("utf-8", errors="replace"))
+
+    tabs.open(("file", path), title, icons[file_icon(path)], fill)
+    root.title(f"{title} - Reake Deobfuscator")
+
+
+def open_key(key):
+    kind, value = key
+    if kind == "class":
+        open_class(value)
     else:
-        show_text(data.decode("utf-8", errors="replace"))
+        open_file(value)
+
+
+def remember(key):
+    global position
+    if key is None:
+        root.title("Reake Deobfuscator")
+        return
+    root.title(f"{key[1].split('/')[-1]} - Reake Deobfuscator")
+    if position >= 0 and history[position] == key:
+        return
+    del history[position + 1:]
+    history.append(key)
+    position = len(history) - 1
+
+
+def go(step):
+    global position
+    if 0 <= position + step < len(history):
+        position += step
+        open_key(history[position])
+
+
+def reset_tabs():
+    global position
+    tabs.clear()
+    history.clear()
+    position = -1
 
 
 def on_tree_click(event):
@@ -121,34 +172,54 @@ def on_tree_click(event):
 
     kind = values[0]
     if kind in ("class", "field", "method"):
-        show_class(values[1])
+        open_class(values[1])
     elif kind == "file":
-        show_jar_file(values[1])
+        open_file(values[1])
 
 
 tree.bind("<<TreeviewSelect>>", on_tree_click)
+tree.bind("<Double-1>", on_tree_click)
 
 
 def select_jar():
-    global current_jar, decompiled
     jar_path = filedialog.askopenfilename(filetypes=[("JAR files", "*.jar")])
     if jar_path:
-        try:
-            current_jar = jar_path
-            decompiled = False
-            show_text("")
+        load_jar(jar_path)
 
-            main.start_java()
-            classes, files = main.read_jar(jar_path)
-            fill_tree(tree, classes, files)
+def load_jar(jar_path):
+    global current_jar, decompiled
+    try:
+        current_jar = jar_path
+        decompiled = False
+        reset_tabs()
+    
+        start_java()
+        classes, files = main.read_jar(jar_path)
+        fill_tree(tree, classes, files, icons)
+    
+        main.main(jar_path)
+        decompiled = True
+        if classes:
+            first = min(classes, key=lambda c: (c["name"].count("/"), c["name"]))
+            open_class(first["name"])
+        messagebox.showinfo("Success", "Decompilation completed successfully!")
+    except Exception as e:
+        messagebox.showerror("Error", f"An error occurred: {e}")
 
-            messagebox.showinfo("Info", f"Decompiling {jar_path.split('/')[-1]}...\nClick OK to continue.")
-            main.main(jar_path)
-            decompiled = True
-            messagebox.showinfo("Success", "Deobfuscation completed successfully!")
-        except Exception as e:
-            messagebox.showerror("Error", f"An error occurred: {e}")
 
-create_menu(root, select_jar)
+def remap_jar():
+    if current_jar is None:
+        messagebox.showinfo("Remap", "Open a JAR first!")
+        return
+    new_name = current_jar.removesuffix('.jar') + "+remapped.jar"
+    try:
+        copy_jar(current_jar, new_name)
+    except Exception as e:
+        messagebox.showerror("Remap", f"Remapping failed: {e}")
+        return
+    messagebox.showinfo("Remap", f"Done! Saved as {new_name}")
+    load_jar(new_name)
+
+create_menu(root, icons, select_jar, tabs.close_current, go, remap_jar)
 
 root.mainloop()
